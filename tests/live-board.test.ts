@@ -31,3 +31,11 @@ test('UUID stays constant through both turns, reopening, and recovery',async()=>
  assert.notEqual((await games.open([])).gameId,initial.gameId);
  await assert.rejects(games.recover(initial.gameId!,['d4'],1),/HISTORY_CONFLICT/);
 });
+test('arbitrary-FEN sessions recover and forks preserve the parent line',async()=>{
+ const store=memoryStore();const games=liveBoards(store);const fen='6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 19';
+ const parent=await games.open([],undefined,fen);const after=await games.play(parent.gameId!,0,'Re8');
+ const child=await games.fork(parent.gameId!,after.revision,0,'11111111-1111-4111-8111-111111111111');
+ assert.notEqual(child.gameId,parent.gameId);assert.equal(child.initialFen,fen);assert.deepEqual(child.moves,[]);assert.deepEqual((await games.read(parent.gameId!)).moves,['Re8#']);
+ const retry=await games.fork(parent.gameId!,after.revision,0,'11111111-1111-4111-8111-111111111111');assert.equal(retry.gameId,child.gameId);
+ await games.play(child.gameId!,0,'Re8');assert.deepEqual((await games.read(parent.gameId!)).moves,['Re8#']);
+});

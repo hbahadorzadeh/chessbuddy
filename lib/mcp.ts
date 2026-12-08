@@ -34,8 +34,12 @@ export function createChessServer(html: string, store:BoardStore=memoryBoardStor
   };
   registerAppTool(server,'new_game',{
     title:'Start a new chess game',description:'Create a new game with a fresh UUID and open its board. Use once when the user explicitly requests a new game. Keep the returned gameId unchanged for all moves, reads, reopening, and recovery. This prototype uses best-effort app memory without an engine.',
-    inputSchema:{},annotations:{...mutation,idempotentHint:false},_meta:meta,
-  },async()=>{try{return result(await boards.open([]),'New game started.');}catch(e){return failure(e);}});
+    inputSchema:{initialFen:z.string().max(160).optional()},annotations:{...mutation,idempotentHint:false},_meta:meta,
+  },async({initialFen}:{initialFen?:string})=>{try{return result(await boards.open([],undefined,initialFen),'New practice analysis started.');}catch(e){return failure(e);}});
+  server.registerTool('fork_practice_session',{
+    title:'Explore an alternative chess line',description:'Fork the selected practice analysis at an earlier ply. The source session remains unchanged and the returned child session is linked to it. Use a fresh requestId and keep the returned gameId selected; this is temporary app-memory analysis, not a saved game.',
+    inputSchema:{gameId,snapshot:gameSnapshotSchema.optional(),expectedRevision:revision,forkPly:z.number().int().min(0).max(400),requestId:z.string().uuid()},annotations:{...mutation,idempotentHint:true},
+  },async({gameId:id,expectedRevision,forkPly,requestId,snapshot}:{gameId:string;expectedRevision:number;forkPly:number;requestId:string;snapshot?:GameSnapshot})=>{try{if(snapshot)await boards.read(id,snapshot);return result(await boards.fork(id,expectedRevision,forkPly,requestId),'Alternative analysis session created.');}catch(e){return failure(e);}});
   registerAppTool(server,'open_practice_board',{
     title:'Resume existing chess game',description:'Reopen an existing game using its UUID; never creates a game or resets history. Do not call after ordinary moves. If memory is missing, recover the same gameId using known history.',
     inputSchema:{gameId,snapshot:gameSnapshotSchema.optional()},annotations:readOnly,_meta:meta,
@@ -49,13 +53,13 @@ export function createChessServer(html: string, store:BoardStore=memoryBoardStor
   },async({gameId:id,snapshot}:{gameId:string;snapshot?:GameSnapshot})=>{try{return result(await boards.read(id,snapshot),'Current game.');}catch(e){return failure(e);}});
   server.registerTool('recover_practice_board',{
     title:'Recover same chess game from history',description:'Recover the existing gameId from complete SAN moves and matching expectedRevision after memory loss. UUID remains unchanged. Never overwrites newer or conflicting history. Does not render another board. Use only when recovery is requested.',
-    inputSchema:{gameId,expectedRevision:revision,moves:positionInput.shape.moves,timing:timingSchema.optional()},annotations:mutation,
-  },async({gameId:id,expectedRevision,moves,timing}:{gameId:string;expectedRevision:number;moves:string[];timing?:GameTiming})=>{try{return result(await boards.recover(id,moves,expectedRevision,timing),'Same game recovered.');}catch(e){return failure(e);}});
+    inputSchema:{gameId,expectedRevision:revision,moves:positionInput.shape.moves,initialFen:z.string().max(160).optional(),lineage:gameSnapshotSchema.shape.lineage,timing:timingSchema.optional()},annotations:mutation,
+  },async({gameId:id,expectedRevision,moves,timing,initialFen,lineage}:{gameId:string;expectedRevision:number;moves:string[];timing?:GameTiming;initialFen?:string;lineage?:GameSnapshot['lineage']})=>{try{return result(await boards.recover(id,moves,expectedRevision,timing,undefined,initialFen,lineage),'Same game recovered.');}catch(e){return failure(e);}});
   server.registerTool('get_chess_guidance',{
     title:'Consult chess knowledge and position guidance',description:'Read-only advice for the exact game/revision. Consult before choosing an opponent move. Returns legal curated opening candidates, verified mate-in-one moves, and original teaching notes. Outside covered positions it gives principles, not invented book moves. Use mode hint with question/concept before revealing moves. Optional candidateMove checks legality and immediate mating replies only; no engine score or best-move guarantee.',
     inputSchema:{gameId,snapshot:gameSnapshotSchema.optional(),expectedRevision:revision,mode:z.enum(['play','hint','teach']).default('play'),hintLevel:z.enum(['question','concept','move']).default('question'),topic:z.string().max(40).optional(),candidateMove:z.string().min(2).max(12).optional()},annotations:readOnly,
   },async({gameId:id,expectedRevision,snapshot,...options}:{gameId:string;snapshot?:GameSnapshot;expectedRevision:number;mode:'play'|'hint'|'teach';hintLevel:'question'|'concept'|'move';topic?:string;candidateMove?:string})=>{
-    try{const state=await boards.read(id,snapshot);if(state.revision!==expectedRevision)throw new Error('REVISION_CONFLICT: refresh this game before asking for guidance.');return {content:[{type:'text',text:'Authored chess guidance for the exact current position; no engine evaluation.'}],structuredContent:{gameId:id,...chessGuidance(state.moves,options)}};}
+    try{const state=await boards.read(id,snapshot);if(state.revision!==expectedRevision)throw new Error('REVISION_CONFLICT: refresh this game before asking for guidance.');return {content:[{type:'text',text:'Authored chess guidance for the exact current position; no engine evaluation.'}],structuredContent:{gameId:id,...chessGuidance(state.moves,{...options,initialFen:state.initialFen})}};}
     catch(e){return failure(e);}
   });
   const replayId=z.string().uuid();

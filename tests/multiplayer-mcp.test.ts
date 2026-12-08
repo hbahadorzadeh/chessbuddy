@@ -12,7 +12,7 @@ test('two independent MCP connections share a human game with private access and
  async function connect(){const server=createChessServer('<html>solo</html>',undefined,'<html>replay</html>','<html>shared</html>',games);const client=new Client({name:'multiplayer-test',version:'1'});const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(a);await client.connect(b);return {client,server};}
  const a=await connect(),b=await connect();
  try{
-  const tools=(await a.client.listTools()).tools;assert.equal(tools.length,18);assert.equal(tools.find(t=>t.name==='play_multiplayer_move')?._meta?.ui,undefined);
+  const tools=(await a.client.listTools()).tools;assert.equal(tools.length,19);assert.equal(tools.find(t=>t.name==='play_multiplayer_move')?._meta?.ui,undefined);
   const resource=await b.client.readResource({uri:MULTIPLAYER_URI});assert.match((resource.contents[0] as {text:string}).text,/shared/);
   const created=await a.client.callTool({name:'create_multiplayer_game',arguments:{coachingMode:'hints'}});assert.ok(!created.isError);
   const owner=created.structuredContent as MultiplayerView&{playerCode:string;invitationLink:string};assert.ok(!owner.invitationLink.includes(owner.playerCode));

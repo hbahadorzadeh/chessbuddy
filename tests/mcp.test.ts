@@ -11,7 +11,7 @@ test('MCP handshake, tool discovery, embedded resource, and legal/illegal moves'
  await server.connect(a);await client.connect(b);
  try {
   const tools=await client.listTools();
-  assert.equal(tools.tools.length,18);
+  assert.equal(tools.tools.length,19);
   assert.match(BOARD_URI,/practice-board-v5\.html$/);
   assert.equal((tools.tools[0]._meta?.ui as {resourceUri:string}).resourceUri,BOARD_URI);
   assert.equal(tools.tools.find(t=>t.name==='play_practice_move')?._meta?.ui,undefined);
@@ -84,4 +84,12 @@ test('cold MCP instances recover from snapshots and missing history returns a re
  const read=await invoke('read_practice_board',{gameId:original.gameId,snapshot:gameSnapshot(position)});assert.deepEqual((read.structuredContent as {moves:string[]}).moves,['e4']);
  const replay=await invoke('create_replay',{gameId:original.gameId,snapshot:gameSnapshot(position)});assert.equal((replay.structuredContent as {originGameId:string}).originGameId,original.gameId);
  const malformed=await invoke('read_practice_board',{gameId:original.gameId,snapshot:{gameId:original.gameId}});assert.equal(malformed.isError,true);
+});
+test('MCP supports arbitrary-FEN practice and additive linked forks',async()=>{
+ const server=createChessServer('<html><body>board</body></html>');const client=new Client({name:'fen-test',version:'1.0.0'});const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(a);await client.connect(b);
+ try{
+  const fen='6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 19';
+  const opened=await client.callTool({name:'new_game',arguments:{initialFen:fen}});assert.equal((opened.structuredContent as Record<string,unknown>).initialFen,fen);const id=(opened.structuredContent as Record<string,unknown>).gameId as string;
+  const fork=await client.callTool({name:'fork_practice_session',arguments:{gameId:id,expectedRevision:0,forkPly:0,requestId:'22222222-2222-4222-8222-222222222222'}});assert.ok(!fork.isError);assert.notEqual((fork.structuredContent as Record<string,unknown>).gameId,id);
+ }finally{await client.close();await server.close();}
 });

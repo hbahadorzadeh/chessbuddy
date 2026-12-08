@@ -28,6 +28,12 @@ test('bounds untrusted history size and rejects malformed input',()=>{
  assert.throws(()=>playMove({moves:Array(401).fill('e4'),move:'e5'}));
  assert.throws(()=>playMove({moves:[],move:42}));
 });
+test('supports legal arbitrary initial FEN and preserves its move context',()=>{
+ const fen='6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 19';
+ const position=describePosition([],fen);assert.equal(position.initialFen,fen);assert.equal(position.turn,'White');
+ const next=playMove({moves:[],initialFen:fen,move:'Re8#'});assert.equal(next.status,'checkmate');assert.equal(next.fen.split(' ')[5],'19');
+ assert.throws(()=>playMove({moves:[],initialFen:fen,move:'e4'}));
+});
 
 test('one board accepts exactly one opponent reply and rejects stale or late moves',async()=>{
  const {BoardSession}=await import('../lib/board-session');

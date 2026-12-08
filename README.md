@@ -58,6 +58,8 @@ Each `new_game` call creates a fresh UUID. Every move, read, reopen, and recover
 
 The board sends an opponent-turn request automatically, polls for committed moves, and applies only non-regressing updates for its own UUID. ChatGPT must commit its move through the tool before announcing it. Only new/resume tools render a board; move, read, and recovery tools do not.
 
+Practice analysis can start from a legal arbitrary FEN by asking ChatGPT to open a practice board from that position. Rewinding an existing line creates a linked analysis session with a new UUID; the original line remains unchanged, and the same mounted board can switch among sessions. Existing standard-start tool calls and snapshots remain valid because FEN and lineage fields are additive. Linked analysis is still temporary app memory and may disappear after restart or cross-instance routing.
+
 History is saved per UUID in browser storage and, where available, host widget state. A remounted view can restore its newer accepted history without mixing games. Sandboxed storage may be unavailable. A reconnect to the same game must use `open_practice_board(gameId)`, not `new_game`. The current view shows **Live board · v0.4** and a game UUID.
 
 ## App memory on Vercel

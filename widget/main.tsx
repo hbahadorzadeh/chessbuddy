@@ -52,6 +52,7 @@ function Board() {
   const [busy,setBusy]=useState(false);
   const [clockNow,setClockNow]=useState(0);
   const [announcedMove,setAnnouncedMove]=useState('');
+  const [fenInput,setFenInput]=useState('');
   const [error,setError]=useState('');
   const stats=state?gameStats(state.moves,state.timing,state.gameOver,Math.min(clockNow||Date.now(),state.timing?state.timing.updatedAt+GAME_RETENTION_MS:Infinity)):null;
   const expired=!!(stats?.expiresAt && (clockNow||Date.now())>=stats.expiresAt);
@@ -70,8 +71,12 @@ function Board() {
     bridge.ontoolresult=(result)=>{
       if(!mounted || !isPosition(result.structuredContent))return;
       const next=restore(result.structuredContent);
-      if(hydrated.current && next.revision<=session.current.position.revision)return;
-      if(!session.current.replace(next))return;
+      const current=session.current.position;
+      const isLinked=next.gameId!==current.gameId && !!next.lineage && (next.lineage.parentSessionId===current.gameId || current.lineage?.lineageId===next.lineage.lineageId);
+      const isFresh=!current.gameId&&!hydrated.current;
+      if(next.gameId===current.gameId && hydrated.current && next.revision<=current.revision)return;
+      if(next.gameId!==current.gameId && !isLinked&&!isFresh)return;
+      if(isLinked||isFresh)session.current.switchTo(next);else if(!session.current.replace(next))return;
       hydrated.current=true;remember(next);setState(next);setWaiting(false);setSelected(null);
     };
     bridge.onhostcontextchanged=(context)=>{
@@ -141,7 +146,7 @@ function Board() {
     setBusy(true);
     try{
       const history=session.current.position.moves;
-      const result=await bridge.callServerTool({name:'recover_practice_board',arguments:{gameId:session.current.position.gameId,expectedRevision:session.current.position.revision,moves:history,timing:session.current.position.timing}});
+      const result=await bridge.callServerTool({name:'recover_practice_board',arguments:{gameId:session.current.position.gameId,expectedRevision:session.current.position.revision,moves:history,initialFen:session.current.position.initialFen,lineage:session.current.position.lineage,timing:session.current.position.timing}});
       if(result.isError || !isPosition(result.structuredContent) || result.structuredContent.gameId!==session.current.position.gameId || !history.every((m,i)=>result.structuredContent && (result.structuredContent as Position).moves[i]===m))throw new Error('Recovery failed. Your move history is still on this board.');
       session.current.replace(result.structuredContent);setState(result.structuredContent);setWaiting(false);setSelected(null);setError('Recovered the same game from displayed history. An unseen reply may still be unavailable.');await publishPosition(result.structuredContent);
     }catch(e){setError(e instanceof Error?e.message:'Recovery failed.');}
@@ -150,11 +155,11 @@ function Board() {
   async function validateMove(moves:string[],move:string):Promise<Position> {
     let next:unknown;
     if(bridge){
-      const result=await bridge.callServerTool({name:'play_practice_move',arguments:{moves,move,...(session.current.position.gameId?{gameId:session.current.position.gameId,expectedRevision:session.current.position.revision,snapshot:gameSnapshot(session.current.position)}:{})}});
+      const result=await bridge.callServerTool({name:'play_practice_move',arguments:{moves,initialFen:session.current.position.initialFen,move,...(session.current.position.gameId?{gameId:session.current.position.gameId,expectedRevision:session.current.position.revision,snapshot:gameSnapshot(session.current.position)}:{})}});
       if(result.isError)throw new Error('The server rejected that move. Try a legal move.');
       next=result.structuredContent;
     }else{
-      const response=await fetch('/api/demo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({moves,move})});
+      const response=await fetch('/api/demo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({moves,initialFen:session.current.position.initialFen,move})});
       if(!response.ok)throw new Error('The server rejected that move.');
       next=await response.json();
     }
@@ -164,8 +169,26 @@ function Board() {
   async function publishPosition(next:Position) {
     remember(next);
     if(!bridge)return;
-    try{await bridge.updateModelContext({structuredContent:{chessbuddy:next,recoverySnapshot:next.gameId?gameSnapshot(next):undefined},content:[{type:'text',text:`Current open ChessBuddy board: ${next.fen}. Complete SAN history: ${next.moves.join(' ')}. Revision ${next.revision}. ${next.turn} to move. Game UUID: ${next.gameId ?? "not available"}. ${next.gameId?"Use play_practice_move with this gameId and expectedRevision to update this board":"Use chessbuddy_play_on_board to update this board"}, never open_practice_board for an ordinary reply. Recovery snapshot: ${next.gameId?JSON.stringify(gameSnapshot(next)):"none"}. Pass it to game tools so cache loss can be recovered. No engine analysis is available.`}]});}
+    try{await bridge.updateModelContext({structuredContent:{chessbuddy:next,recoverySnapshot:next.gameId?gameSnapshot(next):undefined},content:[{type:'text',text:`Current open ChessBuddy board: ${next.fen}. Initial FEN: ${next.initialFen}. Complete SAN history: ${next.moves.join(' ')}. Revision ${next.revision}. ${next.turn} to move. Selected analysis session UUID: ${next.gameId ?? "not available"}. ${next.gameId?"Use play_practice_move with this gameId and expectedRevision to update this selected session":"Use chessbuddy_play_on_board to update this board"}, never open_practice_board for an ordinary reply. Recovery snapshot: ${next.gameId?JSON.stringify(gameSnapshot(next)):"none"}. Pass it to game tools so cache loss can be recovered. No engine analysis is available.`}]});}
     catch{setError('Move accepted, but position context could not update. The turn request includes the complete position.');}
+  }
+  async function applyFen(){
+    if(!fenInput.trim()||busy||waiting)return;
+    try{const next=describePosition([],fenInput.trim());session.current.switchTo(next);setState(next);setError('');setFenInput('');await publishPosition(next);}catch(e){setError(e instanceof Error?e.message:'Invalid FEN.');}
+  }
+  async function forkAtPly(ply:number){
+    if(!bridge||!state?.gameId||busy||waiting)return;
+    setBusy(true);setError('');
+    try{const result=await bridge.callServerTool({name:'fork_practice_session',arguments:{gameId:state.gameId,expectedRevision:state.revision,forkPly:ply,requestId:crypto.randomUUID(),snapshot:gameSnapshot(state)}});if(result.isError||!isPosition(result.structuredContent))throw new Error('Could not create an analysis variation.');const next=result.structuredContent as Position;session.current.switchTo(next);setState(next);await publishPosition(next);}
+    catch(e){setError(e instanceof Error?e.message:'Could not create an analysis variation.');}
+    finally{setBusy(false);}
+  }
+  async function switchSession(id:string){
+    if(!bridge||!id||id===state?.gameId||busy||waiting)return;
+    setBusy(true);setError('');
+    try{const result=await bridge.callServerTool({name:'read_practice_board',arguments:{gameId:id}});if(result.isError||!isPosition(result.structuredContent))throw new Error('That linked analysis is unavailable on this instance.');const next=result.structuredContent as Position;session.current.switchTo(next);setState(next);await publishPosition(next);}
+    catch(e){setError(e instanceof Error?e.message:'That linked analysis is unavailable on this instance.');}
+    finally{setBusy(false);}
   }
   async function requestReply(position:Position) {
     if(!bridge || position.gameOver || expired)return;
@@ -214,7 +237,7 @@ function Board() {
     }catch(e){setError(e instanceof Error?e.message:'Move failed. Try again.');}
     finally{setBusy(false);}
   }
-  return <main><header><span className="logo">♞</span><div><p className="eyebrow">CHESSBUDDY</p><h1>Think one move ahead.</h1></div><span className="badge">Live board · v0.5</span></header>
+  return <main><header><span className="logo">♞</span><div><p className="eyebrow">CHESSBUDDY</p><h1>Think one move ahead.</h1></div><span className="badge">Live board · v0.6</span></header>
     <p className="intro">Select a piece, then its destination. Ask ChatGPT about the ideas behind the position.</p>
     <div role="status" aria-live="polite" className="status">{!state?'Waiting for your position…':expired?'Seven-day retention ended · start a new game':waiting?'ChatGPT is choosing a move…':busy?'Checking your move…':`${state.turn} to move · ${state.status}`}</div>
     {stats && <div className="clocks" aria-label="Game and player timers">
@@ -228,6 +251,9 @@ function Board() {
       return <button key={square} disabled={!ready||busy||waiting||state.gameOver||expired} aria-pressed={selected===square} aria-label={`${square}${piece?`, ${piece.color==='w'?'White':'Black'} ${names[piece.type]}`:', empty'}${target?', legal destination':''}`} className={`square ${(r+c)%2?'dark':'light'} ${selected===square?'selected':''} ${target?'target':''} ${piece?.color==='w'?'white-piece':'black-piece'}`} onClick={()=>void move(square)}><span aria-hidden="true">{piece?glyphs[piece.color+piece.type]:''}</span><small aria-hidden="true">{square}</small></button>;
     }))}</div>}
     {state?.gameId && <p className="game-id">Game: <code>{state.gameId}</code> · revision {state.revision}</p>}
+    {state?.gameId && state.linkedSessions?.length>1 && <section><h2>Linked analysis sessions</h2><div className="linked-sessions">{state.linkedSessions.map(link=><button key={link.gameId} disabled={busy||waiting||link.gameId===state.gameId||!link.available} onClick={()=>void switchSession(link.gameId)}>{link.gameId===state.gameId?'Selected: ':''}{link.label}{link.forkPly!==undefined?` · ply ${link.forkPly}`:''}{!link.available?' · unavailable':''}</button>)}</div></section>}
+    {state?.gameId && state.moves.length>0 && <section><h2>Explore an alternative</h2><label>Rewind to ply <input type="number" min="0" max={state.moves.length} defaultValue={Math.max(0,state.moves.length-1)} id="fork-ply" /></label><button disabled={busy||waiting} onClick={()=>{const input=document.getElementById('fork-ply') as HTMLInputElement|null;void forkAtPly(Number(input?.value??0));}}>Create linked variation</button><p className="clock-note">The current line stays intact; exploration opens a linked temporary session.</p></section>}
+    {local && <details><summary>Start from a FEN</summary><input value={fenInput} onChange={e=>setFenInput(e.target.value)} placeholder="Paste a legal FEN" aria-label="Initial FEN"/><button disabled={busy||waiting||!fenInput.trim()} onClick={()=>void applyFen()}>Open position</button></details>}
     <div className="settings"><label>Promote to <select value={promotion} onChange={e=>setPromotion(e.target.value)}><option value="q">Queen</option><option value="r">Rook</option><option value="b">Bishop</option><option value="n">Knight</option></select></label><span>White at bottom</span></div>
     {!local && <label className="auto-reply"><input type="checkbox" checked={autoReply} onChange={e=>{setAutoReply(e.target.checked);if(!e.target.checked){session.current.awaitingReply=false;setWaiting(false);}}}/> Ask ChatGPT to reply after my moves</label>}
     {!local && state && !state.gameOver && !waiting && !busy && <button onClick={()=>void requestReply(session.current.position)}>Ask ChatGPT to move</button>}

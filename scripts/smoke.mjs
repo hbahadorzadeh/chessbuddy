@@ -5,7 +5,7 @@ const origin=new URL(process.argv[2] ?? 'http://127.0.0.1:3000');
 const client=new Client({name:'chessbuddy-smoke',version:'0.1.0'});
 await client.connect(new StreamableHTTPClientTransport(new URL('/mcp',origin)));
 try {
- const tools=await client.listTools();assert.equal(tools.tools.length,18);
+ const tools=await client.listTools();assert.equal(tools.tools.length,19);
  const sharedResource=await client.readResource({uri:'ui://chessbuddy/multiplayer-v1.html'});assert.match(sharedResource.contents[0].text,/<div id="root">/);
  const sharedPage=await fetch(new URL('/multiplayer',origin));assert.equal(sharedPage.status,200);
  const resource=await client.readResource({uri:'ui://chessbuddy/practice-board-v5.html'});
